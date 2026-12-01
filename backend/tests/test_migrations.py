@@ -17,6 +17,7 @@ EXPECTED_TABLES: set[str] = {
     "unanswered_questions",
     "webhook_events",
     "notifications",
+    "invoices",
 }
 
 

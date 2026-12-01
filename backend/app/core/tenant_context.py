@@ -78,3 +78,32 @@ async def resolve_user_by_email(
     if row is None:
         return None
     return (row[0], row[1], str(row[2]))
+
+
+async def record_billing_webhook_event(
+    session: AsyncSession,
+    *,
+    event_id: str,
+    event_key: str,
+) -> bool:
+    """Atomically record an Omise webhook event ID; returns True if new, False if duplicate."""
+    result = await session.execute(
+        text("SELECT record_billing_webhook_event(:event_id, :event_key)"),
+        {"event_id": event_id, "event_key": event_key},
+    )
+    return bool(result.scalar_one())
+
+
+async def resolve_omise_tenant(
+    session: AsyncSession,
+    *,
+    customer_id: str | None,
+    charge_id: str | None,
+) -> UUID | None:
+    """Resolve tenant_id from Omise customer_id or charge_id via SECURITY DEFINER SQL."""
+    result = await session.execute(
+        text("SELECT resolve_omise_tenant(:customer_id, :charge_id)"),
+        {"customer_id": customer_id, "charge_id": charge_id},
+    )
+    resolved: UUID | None = result.scalar_one_or_none()
+    return resolved

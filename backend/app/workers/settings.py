@@ -16,7 +16,10 @@ from app.core.storage import S3ObjectStorage
 from app.rag.embeddings import create_embedder
 from app.rag.llm import create_llm_client
 from app.services.debounce import RedisBurstDebouncer
+from app.services.omise import HttpxOmiseClient, OmiseClient
+from app.services.omise_mock import MockOmiseClient
 from app.workers.auto_return import auto_return_inactive_conversations_job
+from app.workers.billing_cron import daily_billing_sweep_job
 from app.workers.ingest import ingest_document_job
 from app.workers.line_inbound import process_line_event_job
 
@@ -29,11 +32,16 @@ async def worker_ping(_ctx: dict[str, object]) -> str:
 
 
 async def on_startup(ctx: dict[str, object]) -> None:
-    """Initialize logging, DB pool, Redis debouncer, storage, embedder, and LLM."""
+    """Initialize logging, DB pool, Redis debouncer, storage, embedder, LLM, and Omise."""
     settings = get_settings()
     configure_logging(settings.log_level)
     engine = create_engine_from_url(settings.database_url)
     redis_client = Redis.from_url(settings.redis_url, decode_responses=True)
+    omise_client: OmiseClient = (
+        HttpxOmiseClient(secret_key=settings.omise_secret_key)
+        if settings.omise_secret_key
+        else MockOmiseClient()
+    )
     ctx["settings"] = settings
     ctx["engine"] = engine
     ctx["redis_client"] = redis_client
@@ -42,6 +50,7 @@ async def on_startup(ctx: dict[str, object]) -> None:
     ctx["embedder"] = create_embedder(settings)
     ctx["llm_client"] = create_llm_client(settings)
     ctx["debouncer"] = RedisBurstDebouncer(redis_client)
+    ctx["omise_client"] = omise_client
     get_logger("app.workers").info(
         "arq_worker_startup",
         env=settings.app_env,
@@ -71,6 +80,7 @@ class WorkerSettings:
     ]
     cron_jobs: ClassVar[list[CronJob]] = [
         cron(auto_return_inactive_conversations_job, minute={0, 15, 30, 45}),
+        cron(daily_billing_sweep_job, hour=1, minute=0),
     ]
     on_startup = on_startup
     on_shutdown = on_shutdown

@@ -124,6 +124,14 @@ class Subscription(Base):
     plan: Mapped[str] = mapped_column(String(64), nullable=False, default="trial")
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="trialing")
     omise_customer_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    omise_card_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    payment_method: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    cancel_at_period_end: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    grace_period_ends_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    pending_plan: Mapped[str | None] = mapped_column(String(64), nullable=True)
     current_period_end: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,

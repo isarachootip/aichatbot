@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.plans import get_plan_config
 from app.models.messaging import Conversation
 from app.models.operations import Notification
-from app.models.tenant import Tenant, UsageMonthly
+from app.models.tenant import Subscription, Tenant, UsageMonthly
 
 EligibilityReason = Literal["ok", "trial_expired", "tenant_inactive", "quota_exceeded"]
 
@@ -33,79 +33,56 @@ def current_usage_month(now: datetime | None = None) -> str:
     return ts.astimezone(UTC).strftime("%Y-%m")
 
 
+def _as_utc(dt: datetime) -> datetime:
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+
+
 async def check_tenant_eligibility(
     session: AsyncSession,
     *,
     tenant_id: UUID,
     now: datetime | None = None,
 ) -> QuotaCheckResult:
-    """Verify tenant trial/subscription status and monthly message quota before LLM call."""
+    """Verify tenant trial/subscription status, grace period, and monthly quota before LLM call."""
     ts = now or datetime.now(UTC)
     tenant = (
         await session.execute(select(Tenant).where(Tenant.id == tenant_id))
     ).scalar_one_or_none()
     if tenant is None:
-        return QuotaCheckResult(
-            allowed=False,
-            reason="tenant_inactive",
-            used_messages=0,
-            limit_messages=0,
-        )
+        return QuotaCheckResult(False, "tenant_inactive", 0, 0)
 
     plan = get_plan_config(tenant.plan)
     month = current_usage_month(ts)
     usage = (
         await session.execute(
             select(UsageMonthly).where(
-                UsageMonthly.tenant_id == tenant_id,
-                UsageMonthly.month == month,
+                UsageMonthly.tenant_id == tenant_id, UsageMonthly.month == month
             )
         )
     ).scalar_one_or_none()
     used = usage.message_count if usage is not None else 0
 
-    if tenant.status == "trial_expired":
-        return QuotaCheckResult(
-            allowed=False,
-            reason="trial_expired",
-            used_messages=used,
-            limit_messages=plan.monthly_messages,
-        )
-    if tenant.status == "trial" and tenant.trial_ends_at is not None:
-        trial_end = (
-            tenant.trial_ends_at
-            if tenant.trial_ends_at.tzinfo is not None
-            else tenant.trial_ends_at.replace(tzinfo=UTC)
-        )
-        if trial_end <= ts:
-            return QuotaCheckResult(
-                allowed=False,
-                reason="trial_expired",
-                used_messages=used,
-                limit_messages=plan.monthly_messages,
-            )
-    if tenant.status not in {"trial", "active"}:
-        return QuotaCheckResult(
-            allowed=False,
-            reason="tenant_inactive",
-            used_messages=used,
-            limit_messages=plan.monthly_messages,
-        )
+    if tenant.status == "trial_expired" or (
+        tenant.status == "trial"
+        and tenant.trial_ends_at is not None
+        and _as_utc(tenant.trial_ends_at) <= ts
+    ):
+        return QuotaCheckResult(False, "trial_expired", used, plan.monthly_messages)
+
+    if tenant.status == "past_due":
+        sub = (
+            await session.execute(select(Subscription).where(Subscription.tenant_id == tenant_id))
+        ).scalar_one_or_none()
+        grace_end = sub.grace_period_ends_at if sub is not None else None
+        if grace_end is None or _as_utc(grace_end) <= ts:
+            return QuotaCheckResult(False, "tenant_inactive", used, plan.monthly_messages)
+    elif tenant.status not in {"trial", "active"}:
+        return QuotaCheckResult(False, "tenant_inactive", used, plan.monthly_messages)
 
     if used >= plan.monthly_messages:
-        return QuotaCheckResult(
-            allowed=False,
-            reason="quota_exceeded",
-            used_messages=used,
-            limit_messages=plan.monthly_messages,
-        )
+        return QuotaCheckResult(False, "quota_exceeded", used, plan.monthly_messages)
 
-    return QuotaCheckResult(
-        allowed=True,
-        reason="ok",
-        used_messages=used,
-        limit_messages=plan.monthly_messages,
-    )
+    return QuotaCheckResult(True, "ok", used, plan.monthly_messages)
 
 
 async def increment_monthly_usage(

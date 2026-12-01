@@ -9,6 +9,7 @@ from redis.asyncio import Redis
 
 from app.api.analytics import create_analytics_router
 from app.api.auth import create_auth_router
+from app.api.billing import create_billing_router
 from app.api.bot_settings import create_bot_settings_router
 from app.api.channels import create_channels_router
 from app.api.conversations import create_conversations_router
@@ -28,6 +29,8 @@ from app.rag.embeddings import Embedder
 from app.rag.llm import LLMClient
 from app.services.channels import ChannelTester, HttpxChannelTester
 from app.services.debounce import BurstDebouncer, RedisBurstDebouncer
+from app.services.omise import HttpxOmiseClient, OmiseClient
+from app.services.omise_mock import MockOmiseClient
 
 
 def create_app(
@@ -40,6 +43,7 @@ def create_app(
     embedder: Embedder | None = None,
     llm_client: LLMClient | None = None,
     channel_tester: ChannelTester | None = None,
+    omise_client: OmiseClient | None = None,
 ) -> FastAPI:
     """Construct and configure the FastAPI application."""
     cfg = settings or get_settings()
@@ -53,6 +57,11 @@ def create_app(
     burst_debouncer: BurstDebouncer = debouncer or RedisBurstDebouncer(redis_client)
     object_storage: ObjectStorage = storage or S3ObjectStorage.from_settings(cfg)
     tester: ChannelTester = channel_tester or HttpxChannelTester()
+    omise: OmiseClient = omise_client or (
+        HttpxOmiseClient(secret_key=cfg.omise_secret_key)
+        if cfg.omise_secret_key
+        else MockOmiseClient()
+    )
     outbound_adapters: ChannelAdapterFactory = adapter_factory or DatabaseChannelAdapterFactory(
         session_factory,
         fernet_key=cfg.fernet_key,
@@ -123,6 +132,9 @@ def create_app(
         create_analytics_router(session_factory=session_factory, settings=cfg)
     )
     application.include_router(create_team_router(session_factory=session_factory, settings=cfg))
+    application.include_router(
+        create_billing_router(session_factory=session_factory, omise_client=omise, settings=cfg)
+    )
     application.include_router(
         create_webhooks_router(
             session_factory=session_factory,

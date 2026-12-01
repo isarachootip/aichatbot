@@ -85,12 +85,12 @@ def app_session_factory(app_engine: AsyncEngine) -> async_sessionmaker[AsyncSess
 
 @pytest_asyncio.fixture
 async def clean_database(admin_engine: AsyncEngine) -> AsyncIterator[None]:
-    """Ensure a clean tenant table before and after each test."""
+    """Ensure clean tenant and billing webhook tables before and after each test."""
     async with admin_engine.begin() as conn:
-        await conn.execute(text("TRUNCATE TABLE tenants CASCADE"))
+        await conn.execute(text("TRUNCATE TABLE tenants, billing_webhook_events CASCADE"))
     yield
     async with admin_engine.begin() as conn:
-        await conn.execute(text("TRUNCATE TABLE tenants CASCADE"))
+        await conn.execute(text("TRUNCATE TABLE tenants, billing_webhook_events CASCADE"))
 
 
 @pytest_asyncio.fixture

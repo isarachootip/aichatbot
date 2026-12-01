@@ -1,6 +1,7 @@
 """Export Base and all ORM models for Alembic metadata discovery."""
 
 from app.models.base import Base
+from app.models.billing import Invoice
 from app.models.knowledge import Chunk, Document
 from app.models.messaging import Channel, Conversation, Message, UnansweredQuestion
 from app.models.operations import Notification, WebhookEvent
@@ -13,6 +14,7 @@ __all__ = [
     "Chunk",
     "Conversation",
     "Document",
+    "Invoice",
     "Message",
     "Notification",
     "Subscription",

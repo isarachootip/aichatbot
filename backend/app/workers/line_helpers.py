@@ -14,6 +14,7 @@ from app.models.messaging import Conversation, Message
 from app.models.tenant import BotSetting
 from app.rag.types import AnswerResult
 from app.services.quota import increment_monthly_usage
+from app.services.quota_alerts import emit_quota_threshold_warnings
 
 logger = get_logger("app.workers.line_inbound")
 
@@ -149,6 +150,7 @@ async def save_bot_reply_and_usage(
             input_tokens=rag_result.tokens.input_tokens,
             output_tokens=rag_result.tokens.output_tokens,
         )
+        await emit_quota_threshold_warnings(session, tenant_id=tenant_id)
 
 
 async def populate_customer_name(

@@ -74,6 +74,9 @@ services:
       FERNET_KEY: ${FERNET_KEY:-}
       PUBLIC_API_BASE_URL: ${PUBLIC_API_BASE_URL:-http://localhost:8000}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      OMISE_PUBLIC_KEY: ${OMISE_PUBLIC_KEY:-}
+      OMISE_SECRET_KEY: ${OMISE_SECRET_KEY:-}
+      OMISE_WEBHOOK_SECRET: ${OMISE_WEBHOOK_SECRET:-}
     healthcheck:
       test:
         [
@@ -122,6 +125,9 @@ services:
       FERNET_KEY: ${FERNET_KEY:-}
       PUBLIC_API_BASE_URL: ${PUBLIC_API_BASE_URL:-http://localhost:8000}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      OMISE_PUBLIC_KEY: ${OMISE_PUBLIC_KEY:-}
+      OMISE_SECRET_KEY: ${OMISE_SECRET_KEY:-}
+      OMISE_WEBHOOK_SECRET: ${OMISE_WEBHOOK_SECRET:-}
     depends_on:
       postgres:
         condition: service_healthy
