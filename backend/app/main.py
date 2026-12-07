@@ -21,6 +21,8 @@ from app.api.pdpa import create_pdpa_router
 from app.api.playground import create_playground_router
 from app.api.team import create_team_router
 from app.api.webhooks import create_webhooks_router
+from app.api.webhooks_meta import create_meta_webhooks_router
+from app.api.widget import create_widget_router
 from app.channels.factory import ChannelAdapterFactory, DatabaseChannelAdapterFactory
 from app.core.config import Settings, get_settings
 from app.core.database import create_engine_from_url, create_session_factory
@@ -147,6 +149,23 @@ def create_app(
     application.include_router(
         create_webhooks_router(
             session_factory=session_factory, enqueuer=job_enqueuer, debouncer=burst_debouncer,
+        )
+    )
+    application.include_router(
+        create_meta_webhooks_router(
+            session_factory=session_factory,
+            enqueuer=job_enqueuer,
+            debouncer=burst_debouncer,
+            settings=cfg,
+        )
+    )
+    application.include_router(
+        create_widget_router(
+            session_factory=session_factory,
+            settings=cfg,
+            rate_limiter=limiter,
+            embedder=embedder,
+            llm_client=llm_client,
         )
     )
     return application

@@ -30,6 +30,12 @@ class _FakeChannelTester:
             return ChannelTestResponse(ok=True, bot_name="SiamShop Bot", basic_id="@siamshop")
         return ChannelTestResponse(ok=False, error="Invalid token")
 
+    async def test_meta_token(
+        self, access_token: str, *, platform: str = "facebook"
+    ) -> ChannelTestResponse:
+        self.seen_tokens.append(access_token)
+        return ChannelTestResponse(ok=self.ok, bot_name=f"Meta {platform}", basic_id="12345")
+
 
 @pytest.mark.usefixtures("clean_database")
 async def test_signup_dev_login_me_and_documents_lifecycle_with_rls(

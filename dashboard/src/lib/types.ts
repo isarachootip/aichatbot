@@ -48,6 +48,7 @@ export interface ChannelItem {
   name: string;
   active: boolean;
   webhook_url: string;
+  embed_snippet?: string | null;
   created_at: string;
 }
 

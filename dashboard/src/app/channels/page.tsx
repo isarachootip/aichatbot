@@ -1,21 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Plug } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/api";
 import type { ChannelItem, ChannelTestResponse } from "@/lib/types";
 import { ChannelCard } from "@/components/channels/channel-card";
+import { ChannelConnectForm } from "@/components/channels/channel-connect-form";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { Card, CardContent } from "@/components/ui/card";
 
 function ChannelsContent() {
   const [channels, setChannels] = useState<ChannelItem[]>([]);
-  const [name, setName] = useState("");
-  const [token, setToken] = useState("");
-  const [secret, setSecret] = useState("");
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, ChannelTestResponse>>({});
@@ -33,32 +27,8 @@ function ChannelsContent() {
     void loadChannels();
   }, [loadChannels]);
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setSaving(true);
-    try {
-      await apiFetch<ChannelItem>("/channels", {
-        method: "POST",
-        body: JSON.stringify({
-          name,
-          channel_access_token: token,
-          webhook_secret: secret,
-        }),
-      });
-      setName("");
-      setToken("");
-      setSecret("");
-      await loadChannels();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "เพิ่มช่องทางไม่สำเร็จ");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleCopy = async (id: string, url: string) => {
-    await navigator.clipboard.writeText(url);
+  const handleCopy = async (id: string, value: string) => {
+    await navigator.clipboard.writeText(value);
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 2000);
   };
@@ -80,54 +50,7 @@ function ChannelsContent() {
 
   return (
     <div className="space-y-6">
-      <Card>
-        <CardHeader>
-          <CardTitle>เชื่อมต่อ LINE Official Account ใหม่</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleCreate} className="grid gap-4 md:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">ชื่อช่องทาง</label>
-              <Input
-                required
-                placeholder="เช่น LINE ร้านหลัก"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
-                Channel Access Token
-              </label>
-              <Input
-                required
-                type="password"
-                placeholder="Long-lived token จาก LINE Developers"
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700">
-                Channel Secret
-              </label>
-              <Input
-                required
-                type="password"
-                placeholder="Channel secret สำหรับตรวจลายเซ็น"
-                value={secret}
-                onChange={(e) => setSecret(e.target.value)}
-              />
-            </div>
-            <div className="md:col-span-3">
-              <Button type="submit" disabled={saving}>
-                <Plug className="h-4 w-4" />
-                <span>{saving ? "กำลังบันทึก..." : "เชื่อมต่อ LINE OA"}</span>
-              </Button>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
+      <ChannelConnectForm onCreated={loadChannels} onError={setError} />
 
       {error ? (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
@@ -142,7 +65,7 @@ function ChannelsContent() {
             channel={ch}
             copied={copiedId === ch.id}
             testResult={testResults[ch.id]}
-            onCopy={(id, url) => void handleCopy(id, url)}
+            onCopy={(id, text) => void handleCopy(id, text)}
             onTest={(id) => void handleTest(id)}
             onDelete={(id) => void handleDelete(id)}
           />
@@ -150,7 +73,7 @@ function ChannelsContent() {
         {channels.length === 0 ? (
           <Card>
             <CardContent className="text-sm text-slate-500">
-              ยังไม่มีช่องทาง LINE OA ที่เชื่อมต่อไว้
+              ยังไม่มีช่องทางแชทที่เชื่อมต่อไว้ เลือก LINE OA, Facebook, Instagram หรือ Web Widget ด้านบนได้เลย
             </CardContent>
           </Card>
         ) : null}
@@ -163,7 +86,7 @@ export default function ChannelsPage() {
   return (
     <DashboardShell
       title="ช่องทางแชท (Channels)"
-      subtitle="จัดการ LINE Official Account และคัดลอก Webhook URL ไปตั้งค่าใน LINE Developers"
+      subtitle="เชื่อมต่อ LINE OA, Facebook Messenger, Instagram DM และฝัง Web Chat Widget บนเว็บไซต์ร้าน"
     >
       {() => <ChannelsContent />}
     </DashboardShell>

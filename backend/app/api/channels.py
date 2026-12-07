@@ -1,4 +1,4 @@
-"""Authenticated messaging channel management endpoints."""
+"""Authenticated messaging channel management endpoints (LINE, FB, IG, Web)."""
 
 from typing import Annotated
 from uuid import UUID
@@ -12,13 +12,13 @@ from app.schemas.channels import (
     ChannelListResponse,
     ChannelResponse,
     ChannelTestResponse,
-    CreateLineChannelRequest,
+    CreateChannelRequest,
 )
 from app.services.channels import (
     ChannelLimitExceededError,
     ChannelNotFoundError,
     ChannelTester,
-    create_line_channel,
+    create_channel,
     delete_channel,
     list_channels,
     test_channel_connection,
@@ -33,7 +33,7 @@ def create_channels_router(
     settings: Settings,
     tester: ChannelTester,
 ) -> APIRouter:
-    """Build tenant-isolated router for connecting and testing LINE channels."""
+    """Build tenant-isolated router for connecting and testing messaging channels."""
     router = APIRouter(prefix="/channels", tags=["channels"])
     admin_auth = require_roles(
         session_factory=session_factory,
@@ -52,18 +52,16 @@ def create_channels_router(
         response_model=ChannelResponse,
         status_code=status.HTTP_201_CREATED,
     )
-    async def add_line_channel(
-        body: CreateLineChannelRequest,
+    async def add_channel(
+        body: CreateChannelRequest,
         auth: AuthDep,
     ) -> ChannelResponse:
         try:
-            return await create_line_channel(
+            return await create_channel(
                 session_factory,
                 settings,
                 tenant_id=auth.tenant_id,
-                name=body.name,
-                channel_access_token=body.channel_access_token,
-                webhook_secret=body.webhook_secret,
+                payload=body,
             )
         except ChannelLimitExceededError as exc:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc

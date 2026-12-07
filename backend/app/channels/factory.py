@@ -8,6 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.channels.base import ChannelAdapter
 from app.channels.line import LineChannelAdapter
+from app.channels.meta import MetaChannelAdapter
+from app.channels.web import WebWidgetChannelAdapter
 from app.core.crypto import decrypt_credentials
 from app.core.tenant_context import tenant_scoped_session
 from app.models.messaging import Channel
@@ -78,5 +80,19 @@ async def resolve_channel_adapter(
         if not token:
             raise ValueError(f"Channel {channel_id} credentials missing channel_access_token")
         return LineChannelAdapter(channel_access_token=token)
+
+    if channel_type in {"facebook", "instagram"}:
+        token = (
+            creds.get("page_access_token", "") or creds.get("channel_access_token", "")
+        ).strip()
+        if not token:
+            raise ValueError(f"Channel {channel_id} credentials missing page_access_token")
+        return MetaChannelAdapter(
+            page_access_token=token,
+            platform="instagram" if channel_type == "instagram" else "facebook",
+        )
+
+    if channel_type == "web":
+        return WebWidgetChannelAdapter()
 
     raise ValueError(f"Unsupported channel type for outbound delivery: {channel_type}")

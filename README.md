@@ -141,3 +141,19 @@ npm run test:e2e
 - **Automated PostgreSQL Backups**: `scripts/backup_postgres.sh`
 - **Production Deployment Guide (Railway & Fly.io)**: see [docs/DEPLOY.md](docs/DEPLOY.md)
 - **CI Pipeline**: `.github/workflows/ci.yml` (Ruff, Mypy strict, Pytest, Prompt-Injection + RAG Evals, Next.js Typecheck/Lint/Build/Audit)
+
+## Multi-Channel Setup Guides (Phase 8 — Facebook, Instagram, Web Widget)
+
+### Facebook Messenger & Instagram DM
+1. Create a **Meta Developer App** (Business type) and add **Messenger** and/or **Instagram** products.
+2. Link your Facebook Page (and connected Instagram Professional Account) and generate a **Page Access Token** (`pages_messaging`, `instagram_manage_messages`).
+3. In the Dashboard (`/channels`), select **Facebook Messenger** or **Instagram DM**, enter the **Page Access Token**, **Meta App Secret** (used to verify `X-Hub-Signature-256`), and a **Verify Token**.
+4. Copy the generated **Webhook URL** (`/webhooks/facebook/{channel_id}` or `/webhooks/instagram/{channel_id}`) into Meta Developer Console -> Webhooks -> Callback URL, enter the same **Verify Token**, and subscribe to `messages`.
+
+### Embeddable Web Chat Widget
+1. In the Dashboard (`/channels`), select **Web Chat Widget**, optionally restrict `allowed_origins` (e.g. `https://myshop.com`), and pick your brand accent color.
+2. Copy the generated `<script>` snippet and paste it before `</body>` on your website:
+   ```html
+   <script src="https://api.yourdomain.com/widget/<channel_id>/embed.js" async></script>
+   ```
+3. Customer chats run through the exact same RAG, quota, and handoff pipeline, and human agent replies from `/inbox` appear automatically inside the visitor's chat bubble.

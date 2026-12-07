@@ -1,9 +1,8 @@
-"""Messaging channel creation (Fernet-encrypted), listing, deletion, and LINE probe."""
+"""Multi-channel creation (Fernet-encrypted), listing, deletion, and connection testing."""
 
-from typing import Protocol
+import secrets
 from uuid import UUID, uuid4
 
-import httpx
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -13,9 +12,24 @@ from app.core.plans import get_plan_config
 from app.core.tenant_context import tenant_scoped_session
 from app.models.messaging import Channel
 from app.models.tenant import Tenant
-from app.schemas.channels import ChannelResponse, ChannelTestResponse, ChannelType
+from app.schemas.channels import (
+    ChannelResponse,
+    ChannelTestResponse,
+    ChannelType,
+    CreateChannelRequest,
+)
+from app.services.channel_tester import ChannelTester, HttpxChannelTester
 
-LINE_BOT_INFO_URL = "https://api.line.me/v2/bot/info"
+__all__ = [
+    "ChannelLimitExceededError",
+    "ChannelNotFoundError",
+    "ChannelTester",
+    "HttpxChannelTester",
+    "create_channel",
+    "delete_channel",
+    "list_channels",
+    "test_channel_connection",
+]
 
 
 class ChannelNotFoundError(LookupError):
@@ -26,101 +40,82 @@ class ChannelLimitExceededError(ValueError):
     """Raised when the tenant reaches their subscription plan's max_channels."""
 
 
-class ChannelTester(Protocol):
-    """Protocol for verifying outbound channel credentials."""
-
-    async def test_line_token(self, access_token: str) -> ChannelTestResponse: ...
-
-
-class HttpxChannelTester:
-    """Live LINE Messaging API connection probe using GET /v2/bot/info."""
-
-    async def test_line_token(self, access_token: str) -> ChannelTestResponse:
-        headers = {"Authorization": f"Bearer {access_token}"}
-        try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.get(LINE_BOT_INFO_URL, headers=headers)
-            if resp.status_code == 200:
-                payload = resp.json()
-                return ChannelTestResponse(
-                    ok=True,
-                    bot_name=str(payload.get("displayName", "")) or None,
-                    basic_id=str(payload.get("basicId", "")) or None,
-                )
-            return ChannelTestResponse(
-                ok=False,
-                error=f"LINE API returned HTTP {resp.status_code}",
-            )
-        except Exception as exc:
-            return ChannelTestResponse(ok=False, error=str(exc))
-
-
-def _webhook_url(settings: Settings, channel: Channel) -> str:
-    base = settings.public_api_base_url.rstrip("/")
-    return f"{base}/webhooks/{channel.type}/{channel.id}"
-
-
 def _to_response(settings: Settings, channel: Channel) -> ChannelResponse:
+    base = settings.public_api_base_url.rstrip("/")
     ch_type: ChannelType = channel.type  # type: ignore[assignment]
+    webhook_url = (
+        f"{base}/widget/{channel.id}/messages"
+        if ch_type == "web"
+        else f"{base}/webhooks/{ch_type}/{channel.id}"
+    )
+    embed = (
+        f'<script src="{base}/widget/{channel.id}/embed.js" async></script>'
+        if ch_type == "web"
+        else None
+    )
     return ChannelResponse(
-        id=channel.id,
-        type=ch_type,
-        name=channel.name,
-        active=channel.active,
-        webhook_url=_webhook_url(settings, channel),
-        created_at=channel.created_at,
+        id=channel.id, type=ch_type, name=channel.name, active=channel.active,
+        webhook_url=webhook_url, embed_snippet=embed, created_at=channel.created_at,
     )
 
 
-async def create_line_channel(
+def _build_credentials_and_secret(payload: CreateChannelRequest) -> tuple[dict[str, str], str]:
+    if payload.type == "line":
+        token = (payload.channel_access_token or "").strip()
+        secret = (payload.webhook_secret or "").strip()
+        if len(token) < 10:
+            raise ValueError("LINE channel_access_token is required")
+        if len(secret) < 6:
+            raise ValueError("LINE webhook_secret (Channel Secret) is required")
+        return {"channel_access_token": token}, secret
+
+    if payload.type in {"facebook", "instagram"}:
+        token = (payload.page_access_token or payload.channel_access_token or "").strip()
+        secret = (payload.webhook_secret or "").strip()
+        if len(token) < 10:
+            raise ValueError(f"{payload.type} page_access_token is required")
+        if len(secret) < 6:
+            raise ValueError(f"{payload.type} webhook_secret (Meta App Secret) is required")
+        verify_token = (payload.verify_token or "").strip() or secret
+        return {"page_access_token": token, "verify_token": verify_token}, secret
+
+    origins = ",".join(o.strip().rstrip("/") for o in payload.allowed_origins if o.strip())
+    accent = payload.accent_color.strip() or "#0f766e"
+    secret = (payload.webhook_secret or "").strip() or secrets.token_urlsafe(24)
+    return {"allowed_origins": origins, "accent_color": accent}, secret
+
+
+async def create_channel(
     session_factory: async_sessionmaker[AsyncSession],
     settings: Settings,
     *,
     tenant_id: UUID,
-    name: str,
-    channel_access_token: str,
-    webhook_secret: str,
+    payload: CreateChannelRequest,
 ) -> ChannelResponse:
-    """Encrypt credentials with Fernet, enforce plan channel limit, and save channel."""
-    cleaned_name = name.strip()
+    """Encrypt credentials with Fernet, enforce plan max_channels, and save channel."""
+    cleaned_name = payload.name.strip()
     if not cleaned_name:
         raise ValueError("Channel name must not be blank")
     if not settings.fernet_key:
         raise RuntimeError("FERNET_KEY is not configured on the server")
 
-    encrypted = encrypt_credentials(
-        {"channel_access_token": channel_access_token.strip()},
-        fernet_key=settings.fernet_key,
-    )
+    creds_dict, webhook_secret = _build_credentials_and_secret(payload)
+    encrypted = encrypt_credentials(creds_dict, fernet_key=settings.fernet_key)
 
     async with tenant_scoped_session(session_factory, tenant_id) as session:
-        tenant = (
-            await session.execute(select(Tenant).where(Tenant.id == tenant_id))
-        ).scalar_one()
+        tenant = (await session.execute(select(Tenant).where(Tenant.id == tenant_id))).scalar_one()
         plan = get_plan_config(tenant.plan)
-        existing_count = int(
-            (
-                await session.execute(
-                    select(func.count(Channel.id)).where(
-                        Channel.tenant_id == tenant_id,
-                        Channel.active.is_(True),
-                    )
-                )
-            ).scalar_one()
+        cnt_q = select(func.count(Channel.id)).where(
+            Channel.tenant_id == tenant_id, Channel.active.is_(True)
         )
-        if existing_count >= plan.max_channels:
+        if int((await session.execute(cnt_q)).scalar_one()) >= plan.max_channels:
             raise ChannelLimitExceededError(
                 f"Channel limit reached ({plan.max_channels} for plan '{plan.name}')"
             )
 
         channel = Channel(
-            id=uuid4(),
-            tenant_id=tenant_id,
-            type="line",
-            name=cleaned_name,
-            credentials_encrypted=encrypted,
-            webhook_secret=webhook_secret.strip(),
-            active=True,
+            id=uuid4(), tenant_id=tenant_id, type=payload.type, name=cleaned_name,
+            credentials_encrypted=encrypted, webhook_secret=webhook_secret, active=True,
         )
         session.add(channel)
         await session.flush()
@@ -155,10 +150,7 @@ async def delete_channel(
     async with tenant_scoped_session(session_factory, tenant_id) as session:
         channel = (
             await session.execute(
-                select(Channel).where(
-                    Channel.id == channel_id,
-                    Channel.tenant_id == tenant_id,
-                )
+                select(Channel).where(Channel.id == channel_id, Channel.tenant_id == tenant_id)
             )
         ).scalar_one_or_none()
         if channel is None:
@@ -174,21 +166,28 @@ async def test_channel_connection(
     tenant_id: UUID,
     channel_id: UUID,
 ) -> ChannelTestResponse:
-    """Decrypt a tenant LINE channel token and probe the LINE Bot Info API."""
+    """Decrypt channel credentials and probe the platform API or widget config."""
     async with tenant_scoped_session(session_factory, tenant_id) as session:
         channel = (
             await session.execute(
-                select(Channel).where(
-                    Channel.id == channel_id,
-                    Channel.tenant_id == tenant_id,
-                )
+                select(Channel).where(Channel.id == channel_id, Channel.tenant_id == tenant_id)
             )
         ).scalar_one_or_none()
         if channel is None:
             raise ChannelNotFoundError(f"Channel {channel_id} not found")
+        ch_type, ch_name = channel.type, channel.name
         creds = decrypt_credentials(channel.credentials_encrypted, fernet_key=settings.fernet_key)
 
-    token = creds.get("channel_access_token", "").strip()
-    if not token:
-        return ChannelTestResponse(ok=False, error="Missing channel_access_token")
-    return await tester.test_line_token(token)
+    if ch_type == "line":
+        token = creds.get("channel_access_token", "").strip()
+        if not token:
+            return ChannelTestResponse(ok=False, error="Missing channel_access_token")
+        return await tester.test_line_token(token)
+
+    if ch_type in {"facebook", "instagram"}:
+        tok = (creds.get("page_access_token", "") or creds.get("channel_access_token", "")).strip()
+        if not tok:
+            return ChannelTestResponse(ok=False, error="Missing page_access_token")
+        return await tester.test_meta_token(tok, platform=ch_type)
+
+    return ChannelTestResponse(ok=True, bot_name=ch_name, basic_id=str(channel_id))

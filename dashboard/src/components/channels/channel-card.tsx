@@ -10,7 +10,7 @@ interface ChannelCardProps {
   channel: ChannelItem;
   copied: boolean;
   testResult?: ChannelTestResponse;
-  onCopy: (id: string, url: string) => void;
+  onCopy: (id: string, text: string) => void;
   onTest: (id: string) => void;
   onDelete: (id: string) => void;
 }
@@ -23,6 +23,10 @@ export function ChannelCard({
   onTest,
   onDelete,
 }: ChannelCardProps) {
+  const isWeb = channel.type === "web";
+  const copyLabel = isWeb ? "Embed Script:" : "Webhook URL:";
+  const copyValue = isWeb && channel.embed_snippet ? channel.embed_snippet : channel.webhook_url;
+
   return (
     <Card>
       <CardContent className="space-y-3">
@@ -44,9 +48,9 @@ export function ChannelCard({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 p-3 text-xs">
-          <span className="font-medium text-slate-500">Webhook URL:</span>
-          <code className="flex-1 break-all text-slate-800">{channel.webhook_url}</code>
-          <Button size="sm" variant="outline" onClick={() => onCopy(channel.id, channel.webhook_url)}>
+          <span className="font-medium text-slate-500">{copyLabel}</span>
+          <code className="flex-1 break-all text-slate-800">{copyValue}</code>
+          <Button size="sm" variant="outline" onClick={() => onCopy(channel.id, copyValue)}>
             {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
             <span>{copied ? "คัดลอกแล้ว" : "คัดลอก"}</span>
           </Button>
@@ -60,7 +64,7 @@ export function ChannelCard({
             }
           >
             {testResult.ok
-              ? `เชื่อมต่อสำเร็จ: ${testResult.bot_name || "LINE Bot"} (${testResult.basic_id || "-"})`
+              ? `เชื่อมต่อสำเร็จ: ${testResult.bot_name || channel.name} (${testResult.basic_id || "-"})`
               : `เชื่อมต่อไม่สำเร็จ: ${testResult.error || "Unknown error"}`}
           </div>
         ) : null}
