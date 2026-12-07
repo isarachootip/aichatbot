@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from redis.asyncio import Redis
 
+from app.api.admin import create_admin_router
 from app.api.analytics import create_analytics_router
 from app.api.auth import create_auth_router
 from app.api.billing import create_billing_router
@@ -16,6 +17,7 @@ from app.api.conversations import create_conversations_router
 from app.api.documents import create_documents_router
 from app.api.health import create_health_router
 from app.api.notifications import create_notifications_router
+from app.api.pdpa import create_pdpa_router
 from app.api.playground import create_playground_router
 from app.api.team import create_team_router
 from app.api.webhooks import create_webhooks_router
@@ -23,6 +25,8 @@ from app.channels.factory import ChannelAdapterFactory, DatabaseChannelAdapterFa
 from app.core.config import Settings, get_settings
 from app.core.database import create_engine_from_url, create_session_factory
 from app.core.logging import configure_logging, get_logger
+from app.core.middleware import SecurityAndRequestMiddleware
+from app.core.observability import init_sentry
 from app.core.queue import ArqJobEnqueuer, JobEnqueuer
 from app.core.storage import ObjectStorage, S3ObjectStorage
 from app.rag.embeddings import Embedder
@@ -31,6 +35,7 @@ from app.services.channels import ChannelTester, HttpxChannelTester
 from app.services.debounce import BurstDebouncer, RedisBurstDebouncer
 from app.services.omise import HttpxOmiseClient, OmiseClient
 from app.services.omise_mock import MockOmiseClient
+from app.services.rate_limit import RateLimiter, RedisRateLimiter
 
 
 def create_app(
@@ -44,10 +49,13 @@ def create_app(
     llm_client: LLMClient | None = None,
     channel_tester: ChannelTester | None = None,
     omise_client: OmiseClient | None = None,
+    rate_limiter: RateLimiter | None = None,
 ) -> FastAPI:
     """Construct and configure the FastAPI application."""
     cfg = settings or get_settings()
     configure_logging(cfg.log_level)
+    cfg.validate_production_readiness()
+    init_sentry(cfg)
     logger = get_logger("app.main")
 
     engine = create_engine_from_url(cfg.database_url)
@@ -55,6 +63,7 @@ def create_app(
     redis_client = Redis.from_url(cfg.redis_url, decode_responses=True)
     job_enqueuer: JobEnqueuer = enqueuer or ArqJobEnqueuer(cfg.redis_url)
     burst_debouncer: BurstDebouncer = debouncer or RedisBurstDebouncer(redis_client)
+    limiter: RateLimiter = rate_limiter or RedisRateLimiter(redis_client)
     object_storage: ObjectStorage = storage or S3ObjectStorage.from_settings(cfg)
     tester: ChannelTester = channel_tester or HttpxChannelTester()
     omise: OmiseClient = omise_client or (
@@ -63,8 +72,7 @@ def create_app(
         else MockOmiseClient()
     )
     outbound_adapters: ChannelAdapterFactory = adapter_factory or DatabaseChannelAdapterFactory(
-        session_factory,
-        fernet_key=cfg.fernet_key,
+        session_factory, fernet_key=cfg.fernet_key
     )
 
     @asynccontextmanager
@@ -85,11 +93,16 @@ def create_app(
     )
     allowed_origins = [o.strip() for o in cfg.cors_origins.split(",") if o.strip()]
     application.add_middleware(
+        SecurityAndRequestMiddleware,
+        rate_limiter=limiter,
+        requests_per_minute=cfg.rate_limit_tenant_per_minute,
+    )
+    application.add_middleware(
         CORSMiddleware,
         allow_origins=allowed_origins,
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
     )
 
     application.include_router(
@@ -98,10 +111,8 @@ def create_app(
     application.include_router(create_auth_router(session_factory=session_factory, settings=cfg))
     application.include_router(
         create_documents_router(
-            session_factory=session_factory,
-            storage=object_storage,
-            enqueuer=job_enqueuer,
-            settings=cfg,
+            session_factory=session_factory, storage=object_storage,
+            enqueuer=job_enqueuer, settings=cfg,
         )
     )
     application.include_router(
@@ -112,17 +123,13 @@ def create_app(
     )
     application.include_router(
         create_playground_router(
-            session_factory=session_factory,
-            settings=cfg,
-            embedder=embedder,
-            llm_client=llm_client,
+            session_factory=session_factory, settings=cfg,
+            embedder=embedder, llm_client=llm_client,
         )
     )
     application.include_router(
         create_conversations_router(
-            session_factory=session_factory,
-            adapter_factory=outbound_adapters,
-            settings=cfg,
+            session_factory=session_factory, adapter_factory=outbound_adapters, settings=cfg,
         )
     )
     application.include_router(
@@ -135,11 +142,11 @@ def create_app(
     application.include_router(
         create_billing_router(session_factory=session_factory, omise_client=omise, settings=cfg)
     )
+    application.include_router(create_pdpa_router(session_factory=session_factory, settings=cfg))
+    application.include_router(create_admin_router(session_factory=session_factory, settings=cfg))
     application.include_router(
         create_webhooks_router(
-            session_factory=session_factory,
-            enqueuer=job_enqueuer,
-            debouncer=burst_debouncer,
+            session_factory=session_factory, enqueuer=job_enqueuer, debouncer=burst_debouncer,
         )
     )
     return application

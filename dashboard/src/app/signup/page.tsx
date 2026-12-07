@@ -86,6 +86,16 @@ export default function SignupPage() {
               เข้าสู่ระบบ
             </Link>
           </p>
+          <p className="mt-3 text-center text-[11px] text-slate-400">
+            การสมัครถือว่ายอมรับ{" "}
+            <Link href="/legal/terms" className="underline hover:text-teal-700">
+              เงื่อนไขการให้บริการ
+            </Link>{" "}
+            และ{" "}
+            <Link href="/legal/privacy" className="underline hover:text-teal-700">
+              นโยบายความเป็นส่วนตัว (PDPA)
+            </Link>
+          </p>
         </CardContent>
       </Card>
     </div>

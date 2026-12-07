@@ -15,6 +15,7 @@ from app.rag.llm import LLMClient
 from app.services.debounce import BurstDebouncer, collect_unreplied_customer_text
 from app.services.handoff import evaluate_pre_llm_handoff, execute_handoff
 from app.services.quota import check_tenant_eligibility, handle_ineligible_tenant
+from app.services.rate_limit import RateLimiter
 from app.workers.line_helpers import (
     load_handoff_keywords,
     parse_event_dict,
@@ -41,6 +42,7 @@ async def handle_line_event(
     event: InboundEvent,
     adapter: ChannelAdapter | None = None,
     notify_adapter_factory: ChannelAdapterFactory | None = None,
+    rate_limiter: RateLimiter | None = None,
 ) -> LineHandleOutcome:
     """Process one inbound LINE event end-to-end under PostgreSQL FORCE RLS."""
     resolved_adapter = adapter or await resolve_line_adapter(
@@ -69,9 +71,18 @@ async def handle_line_event(
             tenant_id=tenant_id, conversation_id=conv_id, external_user_id=event.external_user_id,
         )
 
-    # 2. Stay silent in human mode or if superseded by a newer message in the 2.5s burst
+    # 2. Stay silent in human mode, rate-limited customer flood, or superseded burst message
     if conv_mode == "human":
         return LineHandleOutcome(action="silent_human_mode", conversation_id=conv_id)
+
+    if rate_limiter is not None:
+        rl = await rate_limiter.check(
+            f"cust:{tenant_id}:{channel_id}:{event.external_user_id}",
+            limit=settings.rate_limit_customer_per_minute,
+        )
+        if not rl.allowed:
+            logger.warning("customer_rate_limited", tenant_id=str(tenant_id), conv_id=str(conv_id))
+            return LineHandleOutcome(action="rate_limited_skip", conversation_id=conv_id)
 
     if event.message_type == "text" and not await debouncer.is_latest(
         tenant_id=tenant_id, channel_id=channel_id,
@@ -173,11 +184,13 @@ async def process_line_event_job(
     ):
         raise RuntimeError("ARQ worker context missing RAG/LINE dependencies")
 
+    rate_limiter = ctx.get("rate_limiter")
     outcome = await handle_line_event(
         session_factory,  # type: ignore[arg-type]
         embedder, llm_client, debouncer, settings,
         tenant_id=UUID(tenant_id_str), channel_id=UUID(channel_id_str),
         event=parse_event_dict(raw_event),
+        rate_limiter=rate_limiter if isinstance(rate_limiter, RateLimiter) else None,
     )
     conv_str = str(outcome.conversation_id) if outcome.conversation_id else None
     return {

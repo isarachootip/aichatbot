@@ -13,6 +13,8 @@ import {
   MessageSquareCode,
   Rocket,
   Share2,
+  Shield,
+  ShieldCheck,
   Users,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
@@ -37,6 +39,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/settings/bot", label: "ตั้งค่าบอท", icon: Bot, roles: ["owner", "admin"] },
   { href: "/analytics", label: "สถิติและรายงาน", icon: BarChart3, roles: ["owner", "admin"] },
   { href: "/team", label: "ทีมงาน", icon: Users, roles: ["owner"] },
+  { href: "/settings/pdpa", label: "PDPA และข้อมูล", icon: ShieldCheck, roles: ["owner"] },
   { href: "/billing", label: "แพ็กเกจและการเงิน", icon: CreditCard, roles: ["owner", "admin"] },
 ];
 
@@ -119,8 +122,26 @@ export function DashboardShell({ title, subtitle, children }: DashboardShellProp
               </Link>
             );
           })}
+          {me.is_super_admin ? (
+            <Link
+              href="/admin"
+              className={cn(
+                "flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                pathname === "/admin"
+                  ? "bg-slate-900 text-white"
+                  : "text-slate-700 hover:bg-slate-100",
+              )}
+            >
+              <Shield className="h-4 w-4 shrink-0" />
+              <span>Super-Admin</span>
+            </Link>
+          ) : null}
         </nav>
-        <div className="border-t border-slate-100 p-3">
+        <div className="space-y-2 border-t border-slate-100 p-3">
+          <div className="flex gap-3 px-3 text-[11px] text-slate-400">
+            <Link href="/legal/privacy" className="hover:text-teal-700">PDPA</Link>
+            <Link href="/legal/terms" className="hover:text-teal-700">เงื่อนไข</Link>
+          </div>
           <button
             type="button"
             onClick={handleLogout}

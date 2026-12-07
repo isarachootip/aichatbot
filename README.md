@@ -132,3 +132,12 @@ cd dashboard
 npx playwright install chromium
 npm run test:e2e
 ```
+
+## Security, PDPA, Observability & Production Deploy (Phase 7)
+
+- **Prompt-Injection Eval Suite**: `docker compose exec backend python -m evals.injection_runner --mode mock` (or `--mode live`)
+- **PDPA Console & Legal Drafts**: `/settings/pdpa`, `/legal/privacy`, `/legal/terms` (drafts marked for legal counsel review)
+- **Super-Admin Console**: `/admin` (tenants, usage, LLM cost vs Omise revenue — requires `users.is_super_admin = true`)
+- **Automated PostgreSQL Backups**: `scripts/backup_postgres.sh`
+- **Production Deployment Guide (Railway & Fly.io)**: see [docs/DEPLOY.md](docs/DEPLOY.md)
+- **CI Pipeline**: `.github/workflows/ci.yml` (Ruff, Mypy strict, Pytest, Prompt-Injection + RAG Evals, Next.js Typecheck/Lint/Build/Audit)

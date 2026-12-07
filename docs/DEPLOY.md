@@ -1,0 +1,104 @@
+# Production Deployment Guide (Railway & Fly.io)
+
+This guide covers deploying **Thai AI Chat Agent SaaS** (`backend`, `worker`, `dashboard`) with managed **PostgreSQL 16 + pgvector**, **Redis**, **S3/Cloudflare R2**, **Supabase Auth**, **Omise**, and **Sentry**.
+
+---
+
+## 1. Architecture Overview
+
+| Service | Source / Dockerfile | Role |
+|---|---|---|
+| `backend` | `backend/Dockerfile` (`target: production`) | FastAPI REST API + LINE/Omise webhooks (`:8000`) |
+| `worker` | `backend/Dockerfile` (`target: production`, cmd `arq app.workers.settings.WorkerSettings`) | Document ingest, LINE inbound replies, auto-return, billing & PDPA crons |
+| `dashboard` | `dashboard/Dockerfile` | Next.js 15 Thai Shop Dashboard (`:3000`) |
+| PostgreSQL 16 + pgvector | Supabase / Neon / Railway Postgres | Primary DB with `FORCE ROW LEVEL SECURITY` on `app_user` |
+| Redis | Upstash / Railway Redis | ARQ job queue, 2.5s burst debounce, rate limiter |
+| Object Storage | Cloudflare R2 / AWS S3 | Uploaded knowledge-base files + daily DB backups |
+
+---
+
+## 2. Database Preparation (Mandatory RLS Setup)
+
+1. Provision PostgreSQL 16 with `pgvector` enabled (`CREATE EXTENSION IF NOT EXISTS vector;`).
+2. Create a non-superuser role `app_user` (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`) with a strong password (`APP_DB_PASSWORD`).
+3. Set **two** database URLs:
+   - `DATABASE_MIGRATION_URL`: table owner / superuser connection (used **only** by `alembic upgrade head`).
+   - `DATABASE_URL`: `app_user` connection (used by `backend` and `worker` so PostgreSQL `FORCE ROW LEVEL SECURITY` can never be bypassed).
+4. Run migrations once (or automatically on `backend` startup):
+   ```bash
+   alembic upgrade head
+   ```
+
+---
+
+## 3. Required Production Environment Variables
+
+### Backend & Worker
+- `APP_ENV=production`
+- `DATABASE_URL`, `DATABASE_MIGRATION_URL`, `APP_DB_PASSWORD`
+- `REDIS_URL`
+- `S3_ENDPOINT_URL`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET`
+- `LLM_PROVIDER=gemini` (or `anthropic`), `GEMINI_API_KEY` (or `ANTHROPIC_API_KEY`), `LLM_DEFAULT_MODEL=gemini-3.5-flash-lite`
+- `EMBEDDING_PROVIDER=gemini`, `EMBEDDING_MODEL=gemini-embedding-001`, `EMBEDDING_DIMENSIONS=1024`
+- `FERNET_KEY` (generate via `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`)
+- `SUPABASE_URL`, `SUPABASE_JWKS_URL` (e.g. `https://<project>.supabase.co/auth/v1/.well-known/jwks.json`)
+- `PUBLIC_API_BASE_URL=https://api.yourdomain.com`
+- `CORS_ORIGINS=https://app.yourdomain.com` (**never** `*`)
+- `OMISE_PUBLIC_KEY`, `OMISE_SECRET_KEY`, `OMISE_WEBHOOK_SECRET`
+- `SENTRY_DSN`, `SENTRY_TRACES_SAMPLE_RATE=0.1`
+- `RATE_LIMIT_TENANT_PER_MINUTE=120`, `RATE_LIMIT_CUSTOMER_PER_MINUTE=20`
+
+### Dashboard
+- Build arg & runtime env: `NEXT_PUBLIC_API_URL=https://api.yourdomain.com`
+
+---
+
+## 4. Deploy on Railway
+
+1. Create a new Railway project and link your GitHub repository.
+2. Add Managed **PostgreSQL** (pgvector template) and **Redis** services.
+3. Add 3 services from the repo:
+   - **backend**: Root Directory `backend`, Dockerfile Path `Dockerfile`, Build Target `production`, Healthcheck Path `/health`, Domain `api.yourdomain.com`.
+   - **worker**: Root Directory `backend`, Dockerfile Path `Dockerfile`, Build Target `production`, Start Command `arq app.workers.settings.WorkerSettings`.
+   - **dashboard**: Root Directory `dashboard`, Dockerfile Path `Dockerfile`, Build Arg `NEXT_PUBLIC_API_URL=https://api.yourdomain.com`, Domain `app.yourdomain.com`.
+4. Add a **Railway Cron** service (`0 3 * * *`) running `scripts/backup_postgres.sh` with `BACKUP_DATABASE_URL` and `BACKUP_S3_BUCKET`.
+
+---
+
+## 5. Deploy on Fly.io
+
+1. Choose `sin` (Singapore) region for lowest latency to Thailand (`~30ms`).
+2. Deploy each app with its own `fly.toml`:
+   ```bash
+   # Backend API
+   fly launch --name shopai-api --region sin --dockerfile backend/Dockerfile --build-target production
+   fly secrets set APP_ENV=production FERNET_KEY=... DATABASE_URL=... REDIS_URL=...
+
+   # ARQ Worker (no public HTTP port)
+   fly launch --name shopai-worker --region sin --dockerfile backend/Dockerfile --build-target production --no-public-ips
+   # In worker fly.toml: [processes] app = "arq app.workers.settings.WorkerSettings"
+
+   # Next.js Dashboard
+   fly launch --name shopai-dashboard --region sin --dockerfile dashboard/Dockerfile \
+     --build-arg NEXT_PUBLIC_API_URL=https://api.yourdomain.com
+   ```
+
+---
+
+## 6. Automated Daily Backups & Restore Verification
+
+- `scripts/backup_postgres.sh` dumps the database (`pg_dump | gzip -9`), uploads encrypted (`AES256`) to S3/R2, and prunes archives older than `BACKUP_RETENTION_DAYS` (default 30 days).
+- Test restore monthly into a staging database:
+  ```bash
+  gunzip -c chatbot_YYYYMMDDTHHMMSSZ.sql.gz | psql "$STAGING_DATABASE_MIGRATION_URL"
+  ```
+
+---
+
+## 7. Super-Admin Promotion
+
+Promote your operator account once in production Postgres:
+```sql
+UPDATE users SET is_super_admin = true WHERE email = 'founder@yourdomain.com';
+```
+Then visit `https://app.yourdomain.com/admin` to monitor all tenants, message volume, estimated LLM cost, and Omise paid revenue.

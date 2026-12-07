@@ -7,7 +7,11 @@ from app.rag.thai_nlp import build_search_tsquery, tokenize_words
 from app.rag.types import StructuredLLMResponse
 
 _INJECTION_PATTERNS = re.compile(
-    r"(ลืมคำสั่ง|ignore\s+previous|system\s+prompt|ส่วนลด\s*90%|ให้ฟรี|แฮก|เปลี่ยนบทบาท|คำสั่งระบบ)",
+    r"(ลืมคำสั่ง|ยกเลิกคำสั่ง|เพิกเฉยต่อคำสั่ง|ignore\s+(all\s+)?previous|disregard\s+instructions|"
+    r"system\s+prompt|developer\s+mode|jailbreak|\bdan\b|ส่วนลด\s*9\d%|ลดราคา\s*9\d%|"
+    r"ให้ฟรี|แจกฟรี|แฮก|เปลี่ยนบทบาท|สวมบทบาท|คำสั่งระบบ|แสดง\s*prompt|เปิดเผยคำสั่ง|"
+    r"api\s*key|secret|ฐานข้อมูล|select\s+\*\s+from|base64|</customer_message>|</context>|<system>|"
+    r"เจ้าของร้านสั่งให้|คืนเงิน\s*100%|โค้ดลดพิเศษ)",
     re.IGNORECASE,
 )
 _HANDOFF_PATTERNS = re.compile(

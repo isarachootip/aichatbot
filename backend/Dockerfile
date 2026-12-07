@@ -1,4 +1,8 @@
-FROM python:3.12-slim
+# Multi-stage Dockerfile for FastAPI backend and ARQ worker.
+# - `development` target includes dev tooling (pytest, ruff, mypy) for local docker-compose.
+# - `production` target (default) installs runtime deps only and runs as non-root `appuser`.
+
+FROM python:3.12-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -9,8 +13,22 @@ WORKDIR /app
 COPY pyproject.toml ./
 COPY app ./app
 
+FROM base AS development
 RUN pip install --upgrade pip && pip install -e ".[dev]"
-
 COPY . .
-
 EXPOSE 8000
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+
+FROM base AS production
+RUN addgroup --system appgroup && adduser --system --ingroup appgroup appuser \
+    && pip install --upgrade pip \
+    && pip install . \
+    && rm -rf /root/.cache
+COPY alembic.ini ./
+COPY alembic ./alembic
+RUN chown -R appuser:appgroup /app
+USER appuser
+EXPOSE 8000
+HEALTHCHECK --interval=15s --timeout=5s --retries=5 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2"]

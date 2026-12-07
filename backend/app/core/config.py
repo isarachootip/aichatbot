@@ -69,6 +69,24 @@ class Settings(BaseSettings):
     omise_secret_key: str = ""
     omise_webhook_secret: str = ""
 
+    # Observability, Rate Limiting & Cost Estimation
+    sentry_dsn: str = ""
+    sentry_traces_sample_rate: float = Field(default=0.1, ge=0.0, le=1.0)
+    rate_limit_tenant_per_minute: int = Field(default=120, ge=1)
+    rate_limit_customer_per_minute: int = Field(default=20, ge=1)
+    usd_to_thb_rate: float = Field(default=35.0, gt=0.0)
+
+    def validate_production_readiness(self) -> None:
+        """Fail fast in staging/production when critical security settings are unsafe."""
+        if self.app_env not in {"staging", "production"}:
+            return
+        if not self.fernet_key.strip():
+            raise RuntimeError("FERNET_KEY must be set in staging/production")
+        if self.dev_jwt_secret == "dev-only-change-me-in-production" and not self.supabase_jwks_url:
+            raise RuntimeError("SUPABASE_JWKS_URL must be configured in staging/production")
+        if "*" in [o.strip() for o in self.cors_origins.split(",")]:
+            raise RuntimeError("Wildcard CORS_ORIGINS='*' is forbidden with credentials")
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

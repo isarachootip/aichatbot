@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.channels.base import ChannelAdapter, InboundEvent, ReplyTokenExpiredError
 from app.channels.factory import resolve_channel_adapter
 from app.core.logging import get_logger
+from app.core.observability import estimate_llm_cost_usd
 from app.core.tenant_context import tenant_scoped_session
 from app.models.messaging import Conversation, Message
 from app.models.tenant import BotSetting
@@ -144,13 +145,21 @@ async def save_bot_reply_and_usage(
             await session.execute(select(Conversation).where(Conversation.id == conversation_id))
         ).scalar_one()
         conv_ref.last_message_at = datetime.now(UTC)
+        tok = rag_result.tokens
         await increment_monthly_usage(
-            session,
-            tenant_id=tenant_id,
-            input_tokens=rag_result.tokens.input_tokens,
-            output_tokens=rag_result.tokens.output_tokens,
+            session, tenant_id=tenant_id,
+            input_tokens=tok.input_tokens, output_tokens=tok.output_tokens,
         )
         await emit_quota_threshold_warnings(session, tenant_id=tenant_id)
+        cost_usd = estimate_llm_cost_usd(
+            model=tok.model, input_tokens=tok.input_tokens, output_tokens=tok.output_tokens
+        )
+        logger.info(
+            "tenant_llm_cost_logged",
+            tenant_id=str(tenant_id), conv_id=str(conversation_id), model=tok.model,
+            input_tokens=tok.input_tokens, output_tokens=tok.output_tokens,
+            estimated_cost_usd=cost_usd,
+        )
 
 
 async def populate_customer_name(
@@ -184,10 +193,6 @@ async def send_line_with_fallback(
             await adapter.send_reply(event.reply_token, text)
             return "reply"
         except ReplyTokenExpiredError:
-            logger.info(
-                "line_reply_token_expired_fallback_push",
-                event_id=event.event_id,
-                user_id=event.external_user_id,
-            )
+            logger.info("line_reply_token_expired_fallback_push", event_id=event.event_id)
     await adapter.send_push(event.external_user_id, text)
     return "push"

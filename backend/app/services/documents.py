@@ -1,6 +1,5 @@
 """Knowledge-base document upload, listing, deletion, and re-ingestion service."""
 
-import re
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -16,13 +15,20 @@ from app.core.tenant_context import tenant_scoped_session
 from app.models.knowledge import Chunk, Document
 from app.models.tenant import Tenant
 from app.schemas.documents import DocumentResponse, DocumentStatus
+from app.services.upload_validation import InvalidDocumentError, validate_document_upload
 
 logger = get_logger("app.services.documents")
 
 INGEST_JOB_NAME = "ingest_document_job"
-MAX_UPLOAD_BYTES = 20 * 1024 * 1024
-ALLOWED_EXTENSIONS: frozenset[str] = frozenset({".pdf", ".docx", ".xlsx", ".csv", ".txt"})
-_SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9ก-๙._-]+")
+__all__ = [
+    "DocumentLimitExceededError",
+    "DocumentNotFoundError",
+    "InvalidDocumentError",
+    "delete_document",
+    "list_documents",
+    "reupload_document",
+    "upload_document",
+]
 
 
 class DocumentNotFoundError(LookupError):
@@ -33,22 +39,8 @@ class DocumentLimitExceededError(ValueError):
     """Raised when the tenant reaches their subscription plan's max_documents."""
 
 
-class InvalidDocumentError(ValueError):
-    """Raised on unsupported file extension, empty file, or oversized upload."""
-
-
 def _validate_upload(filename: str, data: bytes) -> str:
-    base = Path(filename or "document.txt").name.strip()
-    ext = Path(base).suffix.lower()
-    if ext not in ALLOWED_EXTENSIONS:
-        raise InvalidDocumentError(
-            f"Unsupported format '{ext or 'unknown'}'. Allowed: PDF, DOCX, XLSX, CSV, TXT"
-        )
-    if not data:
-        raise InvalidDocumentError("Uploaded file is empty")
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise InvalidDocumentError("Uploaded file exceeds the 20 MB limit")
-    return _SAFE_NAME_RE.sub("_", base)[:180] or f"file{ext}"
+    return validate_document_upload(filename, data)
 
 
 def _to_response(doc: Document, chunk_count: int) -> DocumentResponse:
